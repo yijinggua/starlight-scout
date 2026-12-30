@@ -1,10 +1,27 @@
-import { AlertTriangle, Cloud, Compass, Moon, Sparkles, Telescope, Wind } from 'lucide-react';
-import type { StargazingGrade, StargazingGuideResult } from '../utils/stargazing';
+import {
+  AlertTriangle,
+  Cloud,
+  Compass,
+  Loader2,
+  MapPin,
+  Moon,
+  Sparkles,
+  Telescope,
+  Wind,
+} from 'lucide-react';
+import type {
+  DiagnosticTone,
+  StargazingGrade,
+  StargazingGuideResult,
+} from '../utils/stargazing';
 import { BORTLE_SHORT_DESC } from '../utils/stargazing';
+
+export type BortleMode = 'loading' | 'auto' | 'manual' | 'failed';
 
 interface StargazingGuideCardProps {
   guide: StargazingGuideResult;
-  bortle: number;
+  bortle: number | null;
+  bortleMode: BortleMode;
   onChangeBortle: (level: number) => void;
 }
 
@@ -20,7 +37,7 @@ const BORTLE_DOT_COLORS: Record<number, string> = {
   9: '#FDE68A',
 };
 
-function getGradeStyles(grade: StargazingGrade): {
+function getGradeStyles(grade: StargazingGrade | null): {
   pillBg: string;
   letterBg: string;
   scoreColor: string;
@@ -55,19 +72,40 @@ function getGradeStyles(grade: StargazingGrade): {
         scoreColor: 'text-orange-300',
         barColor: 'bg-orange-400',
       };
+    case 'D':
+      return {
+        pillBg: 'border-red-400/30 bg-red-500/10 text-red-200',
+        letterBg: 'bg-red-400 text-slate-950',
+        scoreColor: 'text-red-300',
+        barColor: 'bg-red-400',
+      };
     default:
       return {
-        pillBg: 'border-slate-600/50 bg-slate-800/80 text-slate-300',
-        letterBg: 'bg-slate-600 text-slate-100',
-        scoreColor: 'text-slate-400',
-        barColor: 'bg-slate-500',
+        pillBg: 'border-slate-700/80 bg-slate-900/80 text-slate-200',
+        letterBg: 'bg-slate-700 text-slate-200',
+        scoreColor: 'text-slate-300',
+        barColor: 'bg-slate-600',
       };
+  }
+}
+
+function getToneBadgeClass(tone: DiagnosticTone): string {
+  switch (tone) {
+    case 'good':
+      return 'border-emerald-400/25 bg-emerald-500/12 text-emerald-200';
+    case 'moderate':
+      return 'border-amber-400/25 bg-amber-500/12 text-amber-200';
+    case 'bad':
+      return 'border-orange-500/35 bg-orange-500/14 text-orange-200';
+    default:
+      return 'border-slate-700/80 bg-slate-900/80 text-slate-300';
   }
 }
 
 export function StargazingGuideCard({
   guide,
   bortle,
+  bortleMode,
   onChangeBortle,
 }: StargazingGuideCardProps) {
   const styles = getGradeStyles(guide.grade);
@@ -84,11 +122,11 @@ export function StargazingGuideCard({
           <span>拍星指南 · 成片评级</span>
         </h3>
         <span className="text-[11px] text-slate-500">
-          {guide.hasWeatherData ? '结合全黑窗口云量 + 月相 + 光害' : '基于天文 + 月相 + 光害'}
+          {guide.hasWeatherData ? 'NASA 光害 + 全黑云量 + 月相' : 'NASA 光害 + 天文月相'}
         </span>
       </div>
 
-      {/* Main Grade Banner + Score */}
+      {/* Main Grade Banner + Score + Two-Dimension Diagnostic Tags */}
       <div className={`rounded-xl border p-3 ${styles.pillBg}`}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -96,11 +134,15 @@ export function StargazingGuideCard({
               id="stargazing-grade-letter"
               className={`font-mono-num flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-lg font-extrabold shadow-sm ${styles.letterBg}`}
             >
-              {guide.grade}
+              {bortleMode === 'loading' ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                (guide.grade ?? '?')
+              )}
             </span>
             <div className="min-w-0">
               <div id="stargazing-grade-title" className="truncate text-sm font-semibold">
-                {guide.badgeTitle}
+                {bortleMode === 'loading' ? '正在识别光污染并评估…' : guide.badgeTitle}
               </div>
               <div className="mt-0.5 text-[11px] opacity-85">
                 {guide.moonAnalysis.moonFreeWindowLabel ??
@@ -115,7 +157,7 @@ export function StargazingGuideCard({
                 id="stargazing-score-value"
                 className={`font-mono-num text-2xl font-bold leading-none ${styles.scoreColor}`}
               >
-                {guide.score}
+                {guide.score !== null ? guide.score : '--'}
               </span>
               <span className="text-[11px] text-slate-400">/100</span>
             </div>
@@ -126,24 +168,87 @@ export function StargazingGuideCard({
         <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-950/70">
           <div
             className={`h-full rounded-full transition-all duration-300 ${styles.barColor}`}
-            style={{ width: `${guide.score}%` }}
+            style={{ width: `${guide.score ?? 0}%` }}
           />
         </div>
 
-        {/* One-sentence conclusion reason */}
-        <p id="stargazing-grade-reason" className="mt-2 text-xs leading-relaxed text-slate-200/95">
-          {guide.reason}
+        {/* Dual-axis diagnostic pills: Site Light Pollution vs Tonight's Sky */}
+        <div className="mt-2.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+          <div
+            id="diag-site-light"
+            className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${getToneBadgeClass(guide.siteLightTag.tone)}`}
+          >
+            <span className="inline-flex items-center gap-1 opacity-80 shrink-0">
+              <MapPin className="h-3 w-3" />
+              {guide.siteLightTag.label}
+            </span>
+            <span className="font-medium truncate">
+              {bortleMode === 'loading' ? '识别中…' : guide.siteLightTag.value}
+            </span>
+          </div>
+
+          <div
+            id="diag-sky-condition"
+            className={`flex items-center justify-between gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] ${getToneBadgeClass(guide.skyConditionTag.tone)}`}
+          >
+            <span className="inline-flex items-center gap-1 opacity-80 shrink-0">
+              <Cloud className="h-3 w-3" />
+              {guide.skyConditionTag.label}
+            </span>
+            <span className="font-medium truncate">{guide.skyConditionTag.value}</span>
+          </div>
+        </div>
+
+        {/* Core bottleneck conclusion */}
+        <p id="stargazing-grade-reason" className="mt-2.5 text-xs leading-relaxed text-slate-100/95">
+          {bortleMode === 'loading'
+            ? '正在读取 NASA VIIRS 夜间灯光瓦片周边 9×9 区域亮度以自动估算光污染等级…'
+            : guide.reason}
         </p>
       </div>
 
       {/* Interactive Bortle 1-9 Quick Selector */}
       <div className="rounded-xl border border-slate-800/90 bg-[#0B111E]/90 p-2.5">
-        <div className="mb-2 flex items-center justify-between text-[11px]">
-          <span className="text-slate-300 font-medium">环境光害（对照地图微调波特尔等级）</span>
+        <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+          <div className="flex items-center gap-1.5">
+            <span className="text-slate-300 font-medium">环境光害</span>
+            {bortleMode === 'loading' && (
+              <span className="inline-flex items-center gap-1 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] text-slate-300">
+                <Loader2 className="h-2.5 w-2.5 animate-spin text-amber-400" />
+                识别中
+              </span>
+            )}
+            {bortleMode === 'auto' && (
+              <span
+                id="bortle-mode-badge"
+                className="rounded-full border border-sky-400/30 bg-sky-500/15 px-2 py-0.5 text-[10px] font-medium text-sky-300"
+              >
+                自动估算
+              </span>
+            )}
+            {bortleMode === 'manual' && (
+              <span
+                id="bortle-mode-badge"
+                className="rounded-full border border-amber-400/30 bg-amber-500/15 px-2 py-0.5 text-[10px] font-medium text-amber-300"
+              >
+                手动微调
+              </span>
+            )}
+            {bortleMode === 'failed' && (
+              <span
+                id="bortle-mode-badge"
+                className="rounded-full border border-orange-400/35 bg-orange-500/15 px-2 py-0.5 text-[10px] font-medium text-orange-300"
+              >
+                未能自动识别光害，请对照地图手动选择
+              </span>
+            )}
+          </div>
+
           <span id="stargazing-bortle-label" className="font-mono-num font-semibold text-amber-300">
-            Bortle {bortle} · {BORTLE_SHORT_DESC[bortle]}
+            {bortle !== null ? `Bortle ${bortle} · ${BORTLE_SHORT_DESC[bortle]}` : '待手动选择'}
           </span>
         </div>
+
         <div className="grid grid-cols-9 gap-1" role="group" aria-label="选择波特尔暗空等级 1 到 9">
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((level) => {
             const active = bortle === level;
@@ -258,7 +363,10 @@ export function StargazingGuideCard({
               </span>
             ))}
           </div>
-          <p id="stargazing-shooting-advice" className="mt-1.5 text-[11px] leading-relaxed text-slate-300">
+          <p
+            id="stargazing-shooting-advice"
+            className="mt-1.5 text-[11px] leading-relaxed text-slate-300"
+          >
             {guide.shootingAdvice}
           </p>
         </div>

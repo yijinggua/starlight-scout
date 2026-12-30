@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Bookmark,
@@ -39,8 +39,9 @@ import {
 } from '../utils/astro';
 import { calculateSunsetGlow } from '../utils/weather';
 import { CATEGORY_META } from '../utils/storage';
+import { estimateBortleFromNasaTile } from '../utils/lightPollution';
 import { calculateStargazingGuide } from '../utils/stargazing';
-import { StargazingGuideCard } from './StargazingGuideCard';
+import { StargazingGuideCard, type BortleMode } from './StargazingGuideCard';
 
 interface SpotBottomDrawerProps {
   point: SelectedPoint;
@@ -209,8 +210,36 @@ export function SpotBottomDrawer({
 }: SpotBottomDrawerProps) {
   const [expanded, setExpanded] = useState(false);
   const [inspectedHour, setInspectedHour] = useState<number | null>(null);
-  const [bortleLevel, setBortleLevel] = useState<number>(4);
+  const [bortleLevel, setBortleLevel] = useState<number | null>(null);
+  const [bortleMode, setBortleMode] = useState<BortleMode>('loading');
   const dragStartYRef = useRef<number | null>(null);
+
+  // Automatically sample NASA VIIRS Black Marble 9x9 neighborhood pixels on coordinate change
+  useEffect(() => {
+    let cancelled = false;
+    setBortleMode('loading');
+    setBortleLevel(null);
+
+    estimateBortleFromNasaTile(point.lat, point.lng).then((res) => {
+      if (cancelled) return;
+      if (res.status === 'ok' && res.bortle !== null) {
+        setBortleLevel(res.bortle);
+        setBortleMode('auto');
+      } else {
+        setBortleLevel(null);
+        setBortleMode('failed');
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [point.lat, point.lng]);
+
+  const handleManualBortleChange = (level: number) => {
+    setBortleLevel(level);
+    setBortleMode('manual');
+  };
 
   const todayKey = useMemo(() => getTodayDateKey(timeZone), [timeZone]);
   const tomorrowKey = useMemo(() => shiftDateKey(todayKey, 1), [todayKey]);
@@ -462,7 +491,8 @@ export function SpotBottomDrawer({
         <StargazingGuideCard
           guide={stargazingGuide}
           bortle={bortleLevel}
-          onChangeBortle={setBortleLevel}
+          bortleMode={bortleMode}
+          onChangeBortle={handleManualBortleChange}
         />
 
         {/* SECTION 1: 天文与光影 (SunCalc) */}

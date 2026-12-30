@@ -4,6 +4,14 @@ import { formatTime, getHourInZone, shiftDateKey } from './astro';
 
 export type StargazingGrade = 'S' | 'A' | 'B' | 'C' | 'D';
 
+export type DiagnosticTone = 'good' | 'moderate' | 'bad' | 'neutral';
+
+export interface DiagnosticTag {
+  label: string;
+  value: string;
+  tone: DiagnosticTone;
+}
+
 export interface SeasonalStarTarget {
   seasonLabel: string;
   targets: string[];
@@ -11,12 +19,14 @@ export interface SeasonalStarTarget {
 }
 
 export interface StargazingGuideResult {
-  grade: StargazingGrade;
-  score: number;
+  grade: StargazingGrade | null;
+  score: number | null;
   badgeTitle: string;
   reason: string;
-  bortle: number;
+  bortle: number | null;
   hasWeatherData: boolean;
+  siteLightTag: DiagnosticTag;
+  skyConditionTag: DiagnosticTag;
   darkWindowCloud: {
     avgTotal: number;
     avgLow: number;
@@ -44,12 +54,12 @@ const BORTLE_PENALTY: Record<number, number> = {
   1: 0,
   2: 0,
   3: 4,
-  4: 8,
-  5: 15,
-  6: 24,
-  7: 33,
-  8: 42,
-  9: 50,
+  4: 9,
+  5: 17,
+  6: 28,
+  7: 40,
+  8: 50,
+  9: 58,
 };
 
 export const BORTLE_SHORT_DESC: Record<number, string> = {
@@ -59,10 +69,39 @@ export const BORTLE_SHORT_DESC: Record<number, string> = {
   4: '乡郊过渡',
   5: '郊区天空',
   6: '亮郊光害',
-  7: '城郊过渡',
+  7: '城郊光害',
   8: '城市光害',
-  9: '市中心',
+  9: '市中心极亮',
 };
+
+function getSiteLightTag(bortle: number | null): DiagnosticTag {
+  if (bortle === null) {
+    return {
+      label: '场地光害',
+      value: '未识别 · 请手动点选',
+      tone: 'neutral',
+    };
+  }
+  if (bortle >= 7) {
+    return {
+      label: '场地光害',
+      value: `Bortle ${bortle}级（极重）`,
+      tone: 'bad',
+    };
+  }
+  if (bortle >= 5) {
+    return {
+      label: '场地光害',
+      value: `Bortle ${bortle}级（中等）`,
+      tone: 'moderate',
+    };
+  }
+  return {
+    label: '场地光害',
+    value: `Bortle ${bortle}级（${bortle <= 2 ? '极致' : '优秀'}）`,
+    tone: 'good',
+  };
+}
 
 /**
  * Sample SunCalc moon altitude every 20 minutes across the astronomical dark window
@@ -100,7 +139,7 @@ function analyzeMoonInDarkWindow(
   for (let i = 0; i <= totalSteps; i++) {
     const t = new Date(start.getTime() + i * stepMs);
     const pos = SunCalc.getMoonPosition(t, lat, lng);
-    const isUp = pos.altitude > -1; // moon above horizon (including slight horizon glow)
+    const isUp = pos.altitude > -1;
 
     if (isUp) {
       upCount += 1;
@@ -204,7 +243,6 @@ function getSeasonalTargets(month: number, lat: number): SeasonalStarTarget {
     };
   }
 
-  // Southern hemisphere seasonal equivalent
   if (month >= 3 && month <= 9) {
     return {
       seasonLabel: '南半球最佳银心季',
@@ -220,8 +258,8 @@ function getSeasonalTargets(month: number, lat: number): SeasonalStarTarget {
 }
 
 /**
- * Pure frontend Stargazing Guide engine combining SunCalc astronomy, Open-Meteo dark-window
- * cloud/dew/wind forecast, and user-adjustable Bortle 1-9 light pollution class.
+ * Pure frontend Stargazing Guide engine with dual-axis diagnosis:
+ * distinguishes permanent site light pollution ("换机位") from tonight's cloud/moon ("换一天").
  */
 export function calculateStargazingGuide(params: {
   lat: number;
@@ -229,11 +267,12 @@ export function calculateStargazingGuide(params: {
   selectedDate: string;
   astro: AstroSummary;
   weather: WeatherData | null;
-  bortle: number;
+  bortle: number | null;
   timeZone?: string;
 }): StargazingGuideResult {
   const { lat, lng, selectedDate, astro, weather, timeZone } = params;
-  const bortle = Math.max(1, Math.min(9, Math.round(params.bortle)));
+  const bortle =
+    params.bortle !== null ? Math.max(1, Math.min(9, Math.round(params.bortle))) : null;
   const month = Number(selectedDate.split('-')[1]) || 1;
   const seasonal = getSeasonalTargets(month, lat);
   const moonAnalysis = analyzeMoonInDarkWindow(lat, lng, astro, timeZone);
@@ -260,9 +299,7 @@ export function calculateStargazingGuide(params: {
     minDewSpread = Math.min(...darkHours.map((h) => h.dewSpread));
     maxHumidity = Math.max(...darkHours.map((h) => h.humidity));
 
-    // Weighted cloud obstruction (low & mid block stars severely; thin high cirrus reduces transparency)
     const effectiveObstruction = Math.min(100, avgLow * 1.0 + avgMid * 0.85 + avgHigh * 0.35);
-    // Cloud cover carries the highest weight (up to 68 points deduction)
     cloudPenalty = Math.round(effectiveObstruction * 0.68);
     if (avgLow >= 55 || avgMid >= 65 || avgTotal >= 80) {
       cloudPenalty = Math.max(cloudPenalty, 56);
@@ -293,7 +330,6 @@ export function calculateStargazingGuide(params: {
     }
   }
 
-  // Moonlight penalty (0 - 30 pts): 0 when moon-free; scaled by effective moon impact during dark window
   let moonPenalty = 0;
   if (moonAnalysis.effectiveMoonImpact <= 5) {
     moonPenalty = 0;
@@ -305,20 +341,91 @@ export function calculateStargazingGuide(params: {
     moonPenalty = Math.round(22 + ((moonAnalysis.effectiveMoonImpact - 55) / 45) * 10);
   }
 
-  // Light pollution penalty (0 - 50 pts)
+  const isCloudHeavy =
+    hasWeatherData && (cloudPenalty >= 34 || (darkWindowCloud?.avgTotal ?? 0) >= 60);
+  const isPartlyCloudy =
+    hasWeatherData && !isCloudHeavy && (cloudPenalty >= 16 || (darkWindowCloud?.avgTotal ?? 0) >= 35);
+  const isStrongMoon =
+    moonAnalysis.effectiveMoonImpact > 40 ||
+    (moonAnalysis.illuminationPct > 40 && moonAnalysis.moonUpFraction > 0.55);
+  const isSoftMoon =
+    !isStrongMoon &&
+    moonAnalysis.illuminationPct >= 10 &&
+    moonAnalysis.illuminationPct <= 35 &&
+    moonAnalysis.moonUpFraction > 0.2;
+
+  const siteLightTag = getSiteLightTag(bortle);
+
+  // Build "今日天时" tag independently of site light pollution
+  let skyConditionTag: DiagnosticTag;
+  if (!astro.astroDarkStart || !astro.astroDarkEnd) {
+    skyConditionTag = {
+      label: '今日天时',
+      value: '白夜季 · 无天文全黑',
+      tone: 'bad',
+    };
+  } else if (isCloudHeavy && darkWindowCloud) {
+    skyConditionTag = {
+      label: '今日天时',
+      value: `多云遮挡（均云 ${darkWindowCloud.avgTotal}%）`,
+      tone: 'bad',
+    };
+  } else if (isStrongMoon) {
+    skyConditionTag = {
+      label: '今日天时',
+      value: `${hasWeatherData ? (isPartlyCloudy ? '少云' : '晴朗') : '天文'} · 强月光 (${moonAnalysis.illuminationPct}%)`,
+      tone: 'moderate',
+    };
+  } else if (isPartlyCloudy && darkWindowCloud) {
+    skyConditionTag = {
+      label: '今日天时',
+      value: `局部有云 (${darkWindowCloud.avgTotal}%) · ${moonAnalysis.effectiveMoonImpact <= 10 ? '无月干扰' : `月相 ${moonAnalysis.illuminationPct}%`}`,
+      tone: 'moderate',
+    };
+  } else if (hasWeatherData) {
+    skyConditionTag = {
+      label: '今日天时',
+      value: `晴朗通透 · ${moonAnalysis.effectiveMoonImpact <= 10 ? '无月干扰' : `弱月光 (${moonAnalysis.illuminationPct}%)`}`,
+      tone: 'good',
+    };
+  } else {
+    skyConditionTag = {
+      label: '今日天时',
+      value: `${moonAnalysis.effectiveMoonImpact <= 10 ? '无月干扰' : `月相 ${moonAnalysis.illuminationPct}%`} · 暂无云量预报`,
+      tone: 'neutral',
+    };
+  }
+
+  // If Bortle could not be auto-detected and user hasn't chosen one yet, don't fabricate Bortle 4
+  if (bortle === null) {
+    return {
+      grade: null,
+      score: null,
+      badgeTitle: '待确认光害等级',
+      reason: '未能自动识别该点位的光污染等级，请对照地图夜间灯光颜色在下方手动点选 Bortle 1–9，以生成精准的拍星评级。',
+      bortle: null,
+      hasWeatherData,
+      siteLightTag,
+      skyConditionTag,
+      darkWindowCloud,
+      moonAnalysis,
+      advisories,
+      seasonal,
+      recommendedSubjects: isCloudHeavy
+        ? ['延时摄影（星云穿梭）', '改蹲日出 / 晚霞']
+        : ['点选 Bortle 后生成题材建议'],
+      shootingAdvice: '完成 Bortle 等级选择后，将结合当前天时自动区分「换机位」或「换一天」建议。',
+    };
+  }
+
   const bortlePenalty = BORTLE_PENALTY[bortle] ?? 10;
-
-  // Auxiliary weather minor penalty (dew + strong wind)
   const auxPenalty = (minDewSpread <= 2.0 ? 4 : 0) + (maxWindMs >= 8.0 ? 4 : 0);
-
-  // Polar summer white-night penalty if no astronomical darkness exists
-  const noDarkWindowPenalty =
-    !astro.astroDarkStart || !astro.astroDarkEnd ? 40 : 0;
+  const noDarkWindowPenalty = !astro.astroDarkStart || !astro.astroDarkEnd ? 40 : 0;
 
   const rawScore = 100 - cloudPenalty - moonPenalty - bortlePenalty - auxPenalty - noDarkWindowPenalty;
   const score = Math.max(0, Math.min(100, Math.round(rawScore)));
 
-  // Determine grade & headline
+  // Determine grade with explicit site-light & cloud caps
   let grade: StargazingGrade;
   let badgeTitle: string;
   if (score >= 85 && bortle <= 4 && cloudPenalty < 15) {
@@ -327,64 +434,73 @@ export function calculateStargazingGuide(params: {
   } else if (score >= 70 && bortle <= 5 && cloudPenalty < 28) {
     grade = 'A';
     badgeTitle = 'A级 · 适合拍银河';
-  } else if (score >= 50 && cloudPenalty < 45) {
+  } else if (score >= 50 && bortle <= 7 && cloudPenalty < 42) {
     grade = 'B';
     badgeTitle = 'B级 · 适合星轨 / 亮星';
   } else if (score >= 30) {
     grade = 'C';
-    badgeTitle = 'C级 · 云厚或光害重，建议放弃';
+    badgeTitle =
+      bortle >= 7 && !isCloudHeavy
+        ? 'C级 · 城市光害极重，建议换暗空机位'
+        : bortle <= 5 && isCloudHeavy
+          ? 'C级 · 场地优秀但云层厚，建议改期'
+          : 'C级 · 云厚或光害重，建议放弃';
   } else {
     grade = 'D';
-    badgeTitle = 'D级 · 极不利于拍星，建议改期';
+    badgeTitle =
+      bortle >= 7 && isCloudHeavy
+        ? 'D级 · 光害与云量双重不利，建议换机位并改期'
+        : 'D级 · 极不利于拍星，建议改期';
   }
 
-  // Determine primary limiting factor for concise 1-sentence reason
-  const isCloudHeavy = hasWeatherData && (cloudPenalty >= 38 || (darkWindowCloud?.avgTotal ?? 0) >= 65);
-  const isStrongMoon = moonAnalysis.effectiveMoonImpact > 40 || (moonAnalysis.illuminationPct > 40 && moonAnalysis.moonUpFraction > 0.55);
-  const isSoftMoon =
-    !isStrongMoon &&
-    moonAnalysis.illuminationPct >= 10 &&
-    moonAnalysis.illuminationPct <= 35 &&
-    moonAnalysis.moonUpFraction > 0.2;
-  const isUrbanLight = bortle >= 6;
-
+  // Dual-axis core bottleneck one-liner ("换机位" vs "换一天")
   let reason: string;
   if (noDarkWindowPenalty > 0) {
-    reason = '当前纬度与日期处于白夜季，太阳未降至 -18° 以下，难以获得纯黑夜空。';
-  } else if (isCloudHeavy && darkWindowCloud) {
-    reason = `全黑窗口中低云偏厚（低云 ${darkWindowCloud.avgLow}% / 中云 ${darkWindowCloud.avgMid}%），遮挡星空严重。`;
-  } else if (isUrbanLight && isStrongMoon) {
-    reason = `Bortle ${bortle} 级光害叠加 ${moonAnalysis.illuminationPct}% 月光干扰，暗弱银河难以显现。`;
-  } else if (isUrbanLight) {
-    reason = `当前处于 Bortle ${bortle} 级光害区，天空背景较亮，更适合拍星轨或亮星。`;
-  } else if (isStrongMoon) {
-    reason = `当晚月相 ${moonAnalysis.illuminationPct}% 且全黑窗口内月光干扰较长，银河对比度偏低。`;
+    reason = '核心瓶颈：当前纬度与日期处于白夜季，太阳未降至 -18° 以下，无法获得纯黑夜空。';
+  } else if (bortle >= 7 && !isCloudHeavy) {
+    reason = `核心瓶颈：城市光害极重（Bortle ${bortle}级），即使晴天也无法拍出银河/满天繁星，建议更换暗空机位（或仅拍星轨堆栈）。`;
+  } else if (bortle >= 7 && isCloudHeavy && darkWindowCloud) {
+    reason = `双重不利：场地光害极重（Bortle ${bortle}级，不适合常规拍星），且今晚云层较厚（总云量 ${darkWindowCloud.avgTotal}%），建议更换暗空机位并改期。`;
+  } else if (bortle <= 5 && (isCloudHeavy || isStrongMoon)) {
+    const skyIssue =
+      isCloudHeavy && isStrongMoon
+        ? '厚云遮挡与强月光'
+        : isCloudHeavy
+          ? `云层遮挡（均云 ${darkWindowCloud?.avgTotal ?? 0}%）`
+          : `强月光（照明 ${moonAnalysis.illuminationPct}%）`;
+    reason = `场地暗空条件不错（Bortle ${bortle}级），但今晚受${skyIssue}影响较大，建议改期再拍。`;
+  } else if (bortle === 6 && isCloudHeavy) {
+    reason = `场地光害偏重（Bortle 6级）且今晚云层较厚，建议改期并尽量远离市区寻找更暗机位。`;
+  } else if (bortle === 6) {
+    reason = `核心瓶颈：亮郊光害偏重（Bortle 6级），晴夜适合拍星轨堆栈或亮星星座，想拍清晰银河建议更换更暗机位。`;
   } else if (grade === 'S') {
     reason = hasWeatherData
-      ? `暗空（Bortle ${bortle}）+ 低云清透${moonAnalysis.moonFreeWindowLabel ? ` + ${moonAnalysis.moonFreeWindowLabel}` : ''}，抓紧全黑窗口出大片！`
-      : `Bortle ${bortle} 级暗空且月光干扰极低（超出 3 天预报范围，临近出发请复查云量）。`;
+      ? `天时地利俱佳！Bortle ${bortle}级暗空 + 晴朗通透${moonAnalysis.moonFreeWindowLabel ? ` + ${moonAnalysis.moonFreeWindowLabel}` : ''}，抓紧全黑窗口出大片！`
+      : `场地暗空条件极佳（Bortle ${bortle}级）且月光干扰极低（超出 3 天云量预报，出发前请复查天气）。`;
   } else if (grade === 'A') {
     reason = hasWeatherData
-      ? `整体晴朗度与暗空条件良好（Bortle ${bortle}），${moonAnalysis.moonFreeWindowLabel ?? '可稳定拍摄银河与星野'}。`
-      : `Bortle ${bortle} 级暗空适合拍银河与星野（超出 3 天云量预报窗口，建议临近查看天气）。`;
+      ? `场地暗空（Bortle ${bortle}级）与今日天时均良好，${moonAnalysis.moonFreeWindowLabel ?? '适合拍摄银河与星野地景'}。`
+      : `Bortle ${bortle}级暗空适合拍银河与星野（超出 3 天云量预报窗口，临近请复查云量）。`;
   } else {
-    reason = `综合条件中等（Bortle ${bortle}，月相 ${moonAnalysis.illuminationPct}%），建议聚焦亮星星座、星轨或月光地景。`;
+    reason = `综合条件中等（Bortle ${bortle}级，月相 ${moonAnalysis.illuminationPct}%），建议聚焦亮星星座、星轨堆栈或月光地景。`;
   }
 
   // Dynamic shooting subjects & advice
+  const isUrbanLight = bortle >= 6;
   let recommendedSubjects: string[];
   let shootingAdvice: string;
 
-  if (grade === 'C' || grade === 'D' || isCloudHeavy) {
+  if (isCloudHeavy) {
     recommendedSubjects = ['延时摄影（星云穿梭）', '改蹲日出 / 晚霞', '局部云隙探星'];
-    shootingAdvice = isCloudHeavy
-      ? '云层遮挡较多不适合拍纯星空，可尝试大光圈延时记录云海与星光穿梭，或转战日出/晚霞。'
-      : '光害或月光条件受限，建议改拍城市夜景星轨堆栈，或驱车前往地图上更暗的 Bortle 3–4 级区域。';
-  } else if (isStrongMoon || isUrbanLight) {
+    shootingAdvice =
+      bortle >= 7
+        ? '市区光害叠加厚云不适合拍星，建议另寻 Bortle 3–4 级以下暗空机位并挑选晴朗夜晚。'
+        : '场地暗空底子不错，仅今晚云量偏多，可尝试大光圈延时拍云海或改蹲明晨日出/晚霞。';
+  } else if (isUrbanLight || isStrongMoon) {
     recommendedSubjects = ['北极星 / 赤道星轨堆栈', '悬月 / 月景风光', '亮星星座'];
     shootingAdvice = isUrbanLight
-      ? `Bortle ${bortle} 级环境下不推荐强拍银河，改用间隔拍摄堆栈星轨（如对准北极星）或捕捉猎户/天蝎等亮星星座效果更佳。`
-      : `月相 ${moonAnalysis.illuminationPct}% 月光较强，不推荐拍银河；但月光能自然照亮山峰前景，非常适合拍月光雪山/地景与星轨堆栈。`;
+      ? `Bortle ${bortle} 级光害下不推荐强拍银河，可改用间隔连拍堆栈星轨（如对准北极星），或驱车前往地图暗色区域（Bortle 1–4级）。`
+      : `月相 ${moonAnalysis.illuminationPct}% 月光较强，不推荐拍银河；但柔和月光可自然照亮山体前景，适合拍月光地景与星轨堆栈。`;
   } else if (isSoftMoon) {
     recommendedSubjects =
       bortle <= 4
@@ -393,12 +509,10 @@ export function calculateStargazingGuide(params: {
     shootingAdvice =
       '微弱月光（10%–35%）是最天然的前景补光灯！无需手动打光即可拍出细节柔和的地景与星空合影。';
   } else {
-    // S / A dark sky & moon-free (or low moon)
     recommendedSubjects = ['银河核心 / 银拱', '深空广域', '纯星空地景'];
-    shootingAdvice =
-      moonAnalysis.moonFreeWindowLabel
-        ? `当前暗空无月干扰（${moonAnalysis.moonFreeWindowLabel}），推荐直接主攻${seasonal.targets[0]}与纯星空地景。`
-        : `绝佳暗空条件，建议主攻${seasonal.targets[0]}，搭配长焦赤道仪亦可挑战深空广域。`;
+    shootingAdvice = moonAnalysis.moonFreeWindowLabel
+      ? `当前暗空无月干扰（${moonAnalysis.moonFreeWindowLabel}），推荐直接主攻${seasonal.targets[0]}与纯星空地景。`
+      : `绝佳暗空条件，建议主攻${seasonal.targets[0]}，搭配赤道仪亦可挑战深空广域。`;
   }
 
   return {
@@ -408,6 +522,8 @@ export function calculateStargazingGuide(params: {
     reason,
     bortle,
     hasWeatherData,
+    siteLightTag,
+    skyConditionTag,
     darkWindowCloud,
     moonAnalysis,
     advisories,
