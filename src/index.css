@@ -1,0 +1,189 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root {
+    --bg-obsidian: #0b101b;
+    --bg-panel: #111827;
+    --bg-card: #172033;
+    --border-subtle: rgba(148, 163, 184, 0.14);
+    --amber-star: #e5a93c;
+    --cyan-bluehour: #38bdf8;
+    --orange-sunset: #f97316;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: var(--bg-obsidian);
+    color: #e2e8f0;
+    font-family:
+      "Inter",
+      "PingFang SC",
+      "Hiragino Sans GB",
+      "Microsoft YaHei",
+      system-ui,
+      -apple-system,
+      sans-serif;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+.font-mono-num {
+  font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom dark-sky map styles */
+.leaflet-container {
+  background: #080c15 !important;
+  font-family: inherit;
+}
+
+.leaflet-control-attribution {
+  background: rgba(11, 16, 27, 0.72) !important;
+  color: rgba(148, 163, 184, 0.72) !important;
+  font-size: 10px !important;
+  padding: 2px 6px !important;
+  backdrop-filter: blur(6px);
+  border-top-left-radius: 6px;
+}
+
+.leaflet-control-attribution a {
+  color: rgba(203, 213, 225, 0.85) !important;
+}
+
+/* Blend NASA VIIRS Black Marble cleanly on dark & satellite maps */
+.nasa-light-pollution-screen {
+  mix-blend-mode: screen;
+}
+
+/* Custom crosshair marker for clicked point */
+.selected-point-pin {
+  position: relative;
+  width: 28px;
+  height: 28px;
+}
+
+.selected-point-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  border: 2px solid #f59e0b;
+  background: rgba(245, 158, 11, 0.18);
+  animation: pulse-ring 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+.selected-point-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  transform: translate(-50%, -50%);
+  border-radius: 9999px;
+  background: #fbbf24;
+  border: 2px solid #0b101b;
+  box-shadow: 0 0 12px rgba(251, 191, 36, 0.7);
+}
+
+@keyframes pulse-ring {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.9;
+  }
+  70% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.45);
+    opacity: 0;
+  }
+}
+
+/* Saved spot marker styling */
+.saved-spot-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 9999px;
+  background: rgba(11, 16, 27, 0.92);
+  border: 2px solid var(--spot-color, #38bdf8);
+  color: var(--spot-color, #38bdf8);
+  font-size: 14px;
+  font-weight: 700;
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.55),
+    0 0 0 3px rgba(11, 16, 27, 0.45);
+  transition: transform 160ms ease, box-shadow 160ms ease;
+}
+
+.saved-spot-marker.is-active {
+  transform: scale(1.18);
+  box-shadow:
+    0 0 0 4px rgba(245, 158, 11, 0.28),
+    0 6px 16px rgba(0, 0, 0, 0.65);
+}
+
+/* Night-vision range slider */
+input[type="range"].night-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 5px;
+  border-radius: 9999px;
+  background: rgba(148, 163, 184, 0.25);
+  outline: none;
+}
+
+input[type="range"].night-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #f59e0b;
+  border: 2px solid #0b101b;
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.5);
+  cursor: pointer;
+}
+
+input[type="range"].night-slider::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 9999px;
+  background: #f59e0b;
+  border: 2px solid #0b101b;
+  cursor: pointer;
+}
+
+/* Subtle custom scrollbars for drawers & modals */
+.night-scroll::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+
+.night-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.night-scroll::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.22);
+  border-radius: 9999px;
+}
+
+.night-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.36);
+}
+
+/* Safe area bottom padding for iOS PWA standalone */
+.pb-safe {
+  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+}
