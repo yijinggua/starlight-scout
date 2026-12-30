@@ -39,6 +39,8 @@ import {
 } from '../utils/astro';
 import { calculateSunsetGlow } from '../utils/weather';
 import { CATEGORY_META } from '../utils/storage';
+import { calculateStargazingGuide } from '../utils/stargazing';
+import { StargazingGuideCard } from './StargazingGuideCard';
 
 interface SpotBottomDrawerProps {
   point: SelectedPoint;
@@ -207,11 +209,26 @@ export function SpotBottomDrawer({
 }: SpotBottomDrawerProps) {
   const [expanded, setExpanded] = useState(false);
   const [inspectedHour, setInspectedHour] = useState<number | null>(null);
+  const [bortleLevel, setBortleLevel] = useState<number>(4);
   const dragStartYRef = useRef<number | null>(null);
 
   const todayKey = useMemo(() => getTodayDateKey(timeZone), [timeZone]);
   const tomorrowKey = useMemo(() => shiftDateKey(todayKey, 1), [todayKey]);
   const dayAfterKey = useMemo(() => shiftDateKey(todayKey, 2), [todayKey]);
+
+  const stargazingGuide = useMemo(
+    () =>
+      calculateStargazingGuide({
+        lat: point.lat,
+        lng: point.lng,
+        selectedDate,
+        astro,
+        weather,
+        bortle: bortleLevel,
+        timeZone,
+      }),
+    [point.lat, point.lng, selectedDate, astro, weather, bortleLevel, timeZone],
+  );
 
   const dayHours: HourlyWeatherPoint[] = useMemo(() => {
     if (!weather) return [];
@@ -441,6 +458,13 @@ export function SpotBottomDrawer({
 
       {/* Scrollable Body */}
       <div className="night-scroll pb-safe flex-1 space-y-5 overflow-y-auto px-4 py-4 sm:px-5">
+        {/* HERO SECTION: 拍星指南（成片评级 + 推荐拍什么星） */}
+        <StargazingGuideCard
+          guide={stargazingGuide}
+          bortle={bortleLevel}
+          onChangeBortle={setBortleLevel}
+        />
+
         {/* SECTION 1: 天文与光影 (SunCalc) */}
         <section id="section-astro" className="space-y-3">
           <div className="flex items-center justify-between">

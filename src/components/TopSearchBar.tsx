@@ -5,7 +5,7 @@ import { searchLocations } from '../utils/geocoding';
 
 interface TopSearchBarProps {
   isOnline: boolean;
-  onSelectSearchResult: (lat: number, lng: number, label: string) => void;
+  onSelectSearchResult: (lat: number, lng: number, label?: string) => void;
 }
 
 export function TopSearchBar({ isOnline, onSelectSearchResult }: TopSearchBarProps) {
@@ -77,7 +77,7 @@ export function TopSearchBar({ isOnline, onSelectSearchResult }: TopSearchBarPro
       const lng = Number(coordMatch[2]);
       if (lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
         setOpenDropdown(false);
-        onSelectSearchResult(lat, lng, `${lat.toFixed(4)}, ${lng.toFixed(4)}`);
+        onSelectSearchResult(lat, lng, undefined);
         return;
       }
     }

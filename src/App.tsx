@@ -194,9 +194,9 @@ export function App() {
     setSelectedPoint({ lat, lng });
   }, []);
 
-  const handleSelectSearchResult = useCallback((lat: number, lng: number, label: string) => {
+  const handleSelectSearchResult = useCallback((lat: number, lng: number, label?: string) => {
     setSelectedPoint({ lat, lng, label });
-    setFlyToRequest((prev) => ({ lat, lng, zoom: 11, seq: (prev?.seq ?? 0) + 1 }));
+    setFlyToRequest((prev) => ({ lat, lng, zoom: 13, seq: (prev?.seq ?? 0) + 1 }));
   }, []);
 
   const handleSelectSavedSpot = useCallback((spot: SavedSpot) => {
